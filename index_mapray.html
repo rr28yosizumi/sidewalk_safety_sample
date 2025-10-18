@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <meta charset="UTF-8">
+        <script src="https://resource.mapray.com/mapray-js/v0.9.6/mapray.min.js"></script>
+        <script src="https://resource.mapray.com/ui/v0.9.6/maprayui.min.js"></script>
+        <link rel="stylesheet" href="https://resource.mapray.com/styles/v1/mapray.css">
+        <style>
+            html, body { margin: 0; padding: 0; height: 100%; font-family: Arial, sans-serif; }
+            div#mapray-container { margin: 0; padding: 0; height: 100%; }
+            
+            .api-key-form {
+                position: absolute;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background-color: rgba(255, 255, 255, 0.95);
+                padding: 30px;
+                border-radius: 12px;
+                box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+                z-index: 2000;
+                min-width: 400px;
+                text-align: center;
+            }
+            
+            .api-key-form h3 {
+                margin: 0 0 20px 0;
+                color: #333;
+                font-size: 18px;
+            }
+            
+            .api-key-form input {
+                width: 100%;
+                padding: 12px;
+                margin: 10px 0;
+                border: 2px solid #ddd;
+                border-radius: 6px;
+                font-size: 14px;
+                box-sizing: border-box;
+            }
+            
+            .api-key-form input:focus {
+                outline: none;
+                border-color: #3498db;
+            }
+            
+            .api-key-form button {
+                background-color: #3498db;
+                color: white;
+                border: none;
+                padding: 12px 30px;
+                border-radius: 6px;
+                cursor: pointer;
+                font-size: 14px;
+                margin: 10px 5px 0 5px;
+            }
+            
+            .api-key-form button:hover {
+                background-color: #2980b9;
+            }
+            
+            .api-key-form .info-text {
+                font-size: 12px;
+                color: #666;
+                margin: 15px 0 0 0;
+                line-height: 1.4;
+            }
+            
+            .api-key-form .info-text a {
+                color: #3498db;
+                text-decoration: none;
+            }
+            
+            .api-key-form .info-text a:hover {
+                text-decoration: underline;
+            }
+            
+            .hidden {
+                display: none;
+            }
+        </style>
+    </head>
+    <body>
+        <div id="mapray-container"></div>
+        
+        <div id="api-key-form" class="api-key-form">
+            <h3>Mapray APIキーを入力してください</h3>
+            <input type="text" id="api-key-input" placeholder="Mapray APIキーを入力..." />
+            <br>
+            <button onclick="initializeMap()">地図を表示</button>
+            <div class="info-text">
+                APIキーは<a href="https://mapray.com/" target="_blank">Mapray Cloud</a>で作成できます。
+            </div>
+        </div>
+    </body>
+
+
+    <script>
+        let uiviewer = null;
+        
+        // APIキー入力フォームを表示/非表示
+        function showApiKeyForm() {
+            document.getElementById('api-key-form').classList.remove('hidden');
+        }
+        
+        function hideApiKeyForm() {
+            document.getElementById('api-key-form').classList.add('hidden');
+        }
+        
+        
+        // ユーザー入力のAPIキーで地図を初期化
+        function initializeMap() {
+            const apiKeyInput = document.getElementById('api-key-input');
+            const apikey = apiKeyInput.value.trim();
+            
+            if (!apikey) {
+                alert('APIキーを入力してください');
+                return;
+            }
+            
+            initializeMapWithKey(apikey);
+        }
+        
+        // 指定されたAPIキーで地図を初期化
+        function initializeMapWithKey(apikey) {
+            try {
+                hideApiKeyForm();
+                
+                // The StandardUIView in the ui package includes mouse-based camera manipulation.
+                uiviewer = new maprayui.StandardUIViewer("mapray-container", apikey);
+                
+                // 文京区の中心付近にカメラを設定
+                uiviewer.setCameraPosition({
+                    longitude: 139.745,
+                    latitude: 35.715,
+                    height: 2000
+                });
+                uiviewer.setLookAtPosition({
+                    longitude: 139.745,
+                    latitude: 35.715,
+                    height: 0
+                });
+                
+                // 地図が初期化された後に危険地点を表示
+                setTimeout(() => {
+                    displayDangerousPoints();
+                }, 1000);
+                
+            } catch (error) {
+                console.error('地図の初期化に失敗しました:', error);
+                alert('地図の初期化に失敗しました。APIキーを確認してください。');
+                showApiKeyForm();
+            }
+        }
+
+        // 歩道安全性データをCSVファイルから読み込む
+        async function loadSidewalkData() {
+            try {
+                const response = await fetch('Bunkyo_20250827_V1.csv');
+                const csvText = await response.text();
+                return csvText;
+            } catch (error) {
+                console.error('CSVファイルの読み込みに失敗しました:', error);
+                return null;
+            }
+        }
+
+        // CSVデータをパース
+        function parseCSV(csvText) {
+            const lines = csvText.trim().split('\n');
+            const headers = lines[0].split(',');
+            const data = [];
+            
+            for (let i = 1; i < lines.length; i++) {
+                const values = lines[i].split(',');
+                if (values.length === headers.length) {
+                    const row = {};
+                    headers.forEach((header, index) => {
+                        row[header] = values[index];
+                    });
+                    data.push(row);
+                }
+            }
+            return data;
+        }
+
+        // 危険地点を抽出してサンプリング（パフォーマンス向上のため）
+        function extractDangerousPoints(data) {
+            const dangerous = [];
+            const veryDangerous = [];
+
+            data.forEach(row => {
+                const cls = parseInt(row.CLS);
+                const lon = parseFloat(row.LON);
+                const lat = parseFloat(row.LAT);
+                
+                // 有効な座標データかチェック
+                if (!isNaN(lon) && !isNaN(lat) && !isNaN(cls)) {
+                    if (cls === 2) {
+                        dangerous.push([lon, lat]);
+                    } else if (cls === 1) {
+                        veryDangerous.push([lon, lat]);
+                    }
+                }
+            });
+
+            // パフォーマンスのためサンプリング（10件に1件表示）
+            const sampleRate = 5;
+            const sampledDangerous = dangerous.filter((_, index) => index % sampleRate === 0);
+            const sampledVeryDangerous = veryDangerous.filter((_, index) => index % sampleRate === 0);
+
+            return { 
+                dangerous: sampledDangerous, 
+                veryDangerous: sampledVeryDangerous,
+                originalCounts: { dangerous: dangerous.length, veryDangerous: veryDangerous.length }
+            };
+        }
+
+        // PinEntityを作成して危険地点を表示
+        async function displayDangerousPoints() {
+            const csvData = await loadSidewalkData();
+            if (!csvData) {
+                console.error('CSVデータの読み込みに失敗しました');
+                return;
+            }
+
+            const data = parseCSV(csvData);
+            const points = extractDangerousPoints(data);
+            
+            // 危険レベル2（危険）のPINエンティティ
+            const dangerousPinEntity = new mapray.PinEntity(uiviewer.viewer.scene);
+            dangerousPinEntity.altitude_mode = mapray.AltitudeMode.CLAMP;
+            dangerousPinEntity.setBGColor([1.0, 0.6, 0.0]); // オレンジ色
+            
+            // 危険レベル1（非常に危険）のPINエンティティ
+            const veryDangerousPinEntity = new mapray.PinEntity(uiviewer.viewer.scene);
+            veryDangerousPinEntity.altitude_mode = mapray.AltitudeMode.CLAMP;
+            veryDangerousPinEntity.setBGColor([1.0, 0.0, 0.0]); // 赤色
+
+            // 危険地点（CLS=2）にオレンジのPINを追加
+            points.dangerous.forEach(point => {
+                dangerousPinEntity.addMakiIconPin(
+                    "triangle-stroked", 
+                    new mapray.GeoPoint(point[0], point[1], 0),
+                    { size: 15 }
+                );
+            });
+
+            // 非常に危険な地点（CLS=1）に赤いPINを追加
+            points.veryDangerous.forEach(point => {
+                veryDangerousPinEntity.addMakiIconPin(
+                    "danger", 
+                    new mapray.GeoPoint(point[0], point[1], 0),
+                    { size: 20 }
+                );
+            });
+
+            // エンティティをシーンに追加
+            uiviewer.viewer.scene.addEntity(dangerousPinEntity);
+            uiviewer.viewer.scene.addEntity(veryDangerousPinEntity);
+
+            console.log(`危険地点（CLS=2）: ${points.originalCounts.dangerous}件中${points.dangerous.length}件をサンプリング表示`);
+            console.log(`非常に危険な地点（CLS=1）: ${points.originalCounts.veryDangerous}件中${points.veryDangerous.length}件をサンプリング表示`);
+            
+            // ページ上に統計情報を表示
+            const infoDiv = document.createElement('div');
+            infoDiv.style.position = 'absolute';
+            infoDiv.style.top = '15px';
+            infoDiv.style.left = '15px';
+            infoDiv.style.right = '15px';
+            infoDiv.style.maxWidth = '350px';
+            infoDiv.style.backgroundColor = 'rgba(255, 255, 255, 0.95)';
+            infoDiv.style.padding = '15px';
+            infoDiv.style.borderRadius = '8px';
+            infoDiv.style.fontFamily = 'Arial, sans-serif';
+            infoDiv.style.fontSize = '14px';
+            infoDiv.style.zIndex = '1000';
+            infoDiv.style.boxShadow = '0 2px 10px rgba(0, 0, 0, 0.2)';
+            infoDiv.style.border = '1px solid rgba(0, 0, 0, 0.1)';
+            infoDiv.innerHTML = `
+                <h3 style="margin: 0 0 10px 0; font-size: 16px; color: #333;">歩道安全性データ (文京区)</h3>
+                <p style="margin: 5px 0; line-height: 1.4;"><span style="color: orange; font-weight: bold;">●</span> 危険 (CLS=2): ${points.dangerous.length}件表示 (全${points.originalCounts.dangerous}件)</p>
+                <p style="margin: 5px 0; line-height: 1.4;"><span style="color: red; font-weight: bold;">●</span> 非常に危険 (CLS=1): ${points.veryDangerous.length}件表示 (全${points.originalCounts.veryDangerous}件)</p>
+                <p style="margin: 8px 0 0 0; font-size: 12px; color: #666;"><small>※パフォーマンス向上のため10件に1件をサンプリング表示</small></p>
+                <p style="margin: 8px 0 0 0; font-size: 11px; color: #666; border-top: 1px solid #eee; padding-top: 8px;">このデータは<a href="https://www.geospatial.jp/ckan/dataset/https-geot-jp" target="_blank" style="color: #0066cc; text-decoration: none;">ジオテクノロジーズ株式会社の歩道の安全性データ</a>を利用しています</p>
+            `;
+            document.body.appendChild(infoDiv);
+        }
+
+        // ページ読み込み時にAPIキー入力フォームを表示
+        window.addEventListener('load', () => {
+            showApiKeyForm();
+        });
+        
+        // Enterキーでの送信に対応
+        document.addEventListener('DOMContentLoaded', () => {
+            const apiKeyInput = document.getElementById('api-key-input');
+            if (apiKeyInput) {
+                apiKeyInput.addEventListener('keypress', (e) => {
+                    if (e.key === 'Enter') {
+                        initializeMap();
+                    }
+                });
+            }
+        });
+    </script>
+</html>
